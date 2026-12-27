@@ -1,0 +1,16 @@
+{
+  "plan_date": "2027-01-18",
+  "timezone": "Europe/Moscow (UTC+3)",
+  "workday": {"start": "09:00", "end": "18:00"},
+  "events": [
+    {"id": 1, "title": "Встреча с командой", "start_time": "10:00", "end_time": "11:00", "fixed": 1},
+    {"id": 2, "title": "Обед", "start_time": "13:00", "end_time": "14:00", "fixed": 1},
+    {"id": 3, "title": "Встреча с клиентом", "start_time": "14:00", "end_time": "15:00", "fixed": 1}
+  ],
+  "tasks": [
+    {"id": 1, "title": "Подготовить отчёт", "duration_min": 90, "priority": "Высокий", "due_time": "13:00"},
+    {"id": 2, "title": "Подготовить презентацию", "duration_min": 120, "priority": "Высокий", "due_time": "18:00"},
+    {"id": 3, "title": "Ответить на письма", "duration_min": 30, "priority": "Средний", "due_time": "18:00"},
+    {"id": 4, "title": "Обновить инструкцию", "duration_min": 60, "priority": "Низкий", "due_time": "18:00"}
+  ]
+}

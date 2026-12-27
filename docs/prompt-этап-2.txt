@@ -1,0 +1,98 @@
+ЗАДАНИЕ (этап 2, выполнить сейчас): реализовать LLM-клиент, инструменты, цикл агента,
+песочницу/запись и планировщик проекта «Планировщик дня» (ДЗ PRO 12) и доказать их тестами
+на моке модели. Сеть не вызывать, LLM не подключать, UI и сервер не писать.
+
+Вход (читать, не менять): AGENTS.md, docs/бриф-ДЗ-PRO-12.md — разделы 3 (3.1–3.6), 4, 5, 6, 7, 8,
+9.2, 10, 11, 13; уже готовые app/config.py, app/db.py, app/rules.py, app/guard.py и тесты этапа 1.
+
+Создать файлы (имена и поведение — как в брифе, по образцу прошлого проекта yurist-agent):
+- app/llm.py — LLMError(category, detail), LLMClient.chat(messages, tools) через urllib
+  (OPENROUTER_BASE_URL + '/chat/completions', Authorization Bearer, timeout=60, max_tokens=1200,
+  temperature=0.2, tool_choice='auto' при непустых tools, до 2 повторов на сеть/таймаут/5xx,
+  4xx без повтора, категории network/http_4xx/http_5xx/timeout/parse), usage c ключами
+  prompt_tokens/completion_tokens/total_tokens/cost; check_model(client=None) -> {ok, model,
+  latency_ms, detail}, успех = tool_calls в ответе или finish_reason == 'tool_calls'.
+  Прокси — из окружения процесса (свой ProxyHandler не ставить).
+- app/tools.py — тексты ДОСЛОВНО по §3.4 и §3.5 брифа: SYSTEM_PROMPT (ровно блок §3.5 без
+  изменений, с «При необходимости проверь интервалы через check_intervals»), PROMPT_TEXT,
+  SCHEDULE_PROMPT_TEXT, PROMPT_EXAMPLES (3 объекта {"title","text"}: тексты §3.4 а, б и «Разбери
+  день коротко»). TOOL_SCHEMAS (JSON Schema, additionalProperties: false) для list_tasks,
+  get_calendar, check_intervals, submit_plan, report_no_changes, ask_user — по §3.2/§3.3 брифа.
+  READ_TOOLS = ('list_tasks','get_calendar','check_intervals'). execute_read_tool(name, args,
+  conn) -> dict: list_tasks (задачи + placed по placements), get_calendar (date, workday,
+  events, placements с title), check_intervals (rules.validate_slots на переданных placements;
+  {ok:true} или {ok:false, errors:[...]}). Никаких записей в БД.
+- app/agent.py — цикл по §3.6: ACTIVE = ('выполняется','ожидает ответа','ожидает подтверждения'),
+  ActiveRunError, log(), create_run(prompt, kind='manual', schedule_id=None, db_path=None),
+  save(), normalize_messages(), stop_limit() с progress_json {"сделано","осталось"} и текстом
+  «Остановлено по лимиту: шагов модели N из L. …», process_run(run_id, llm=None, db_path=None),
+  answer_question(run_id, question_id, answer, llm=None, db_path=None), continue_run(...).
+  Обработка инструментов модели: READ_TOOLS → execute_read_tool; submit_plan → guard.validate_plan
+  + sandbox_preview (при ошибке — {"ok": false, "errors": [...]} модели, план не создаётся);
+  при успехе — строка plans (status 'ожидает подтверждения', sandbox_ok=1, snapshot_state),
+  инструмент возвращает {"ok": true}, run → 'ожидает подтверждения'; report_no_changes(message) —
+  принимается только если запись в placements не нужна: в снимке нет незапланированных задач
+  (все task_id есть в placements) и правила не находят нарушений (find_feasible_plan не None и
+  текущие placements проходят validate_slots и diff_plan пуст: kept == все задачи) — тогда
+  run 'завершён', outcome = message, plans/placements не пишутся, возврат {"ok": true};
+  иначе {"ok": false, "errors": [...]} и цикл продолжается; ask_user → строка questions,
+  run 'ожидает ответа'. Аргументы tool_calls разбирать с защитой от битого JSON
+  (ошибка → tool-результат {"ok": false, "errors": ["не удалось разобрать аргументы"]}, не падать).
+  Ошибка инструмента/модели → run 'ошибка' с текстом, отчёт «сделано/осталось», без повторов.
+  Лимиты из budget_json (model_limit = settings.model_calls_limit на момент создания run,
+  tool_limit 40, token_limit 200000, time_limit 180).
+- app/apply.py — now(), dump(), apply_ops(conn, plan_id, payload, now_iso) (UPSERT placements по
+  task_id: INSERT ... ON CONFLICT(task_id) DO UPDATE, old_start/old_end читаются до записи,
+  INSERT INTO applied_ops; события и tasks не пишутся), verify_after_write(conn, plan_id,
+  snapshot, payload) -> {ok, rows:[{task_id,title,was,expected,actual,ok}], untouched_ok,
+  changed_other} (сверка placements с планом, tasks и events равны снимку, лишних placements
+  нет, пересечений нет), sandbox_preview(payload, snapshot, db_path=None) (sqlite backup в
+  :memory:, тот же apply_ops и verify), confirm_plan(plan_id, version=None, db_path=None)
+  (устаревание снимка → план 'устарел', run 'ошибка', ответ {ok:false, status:'устарел',
+  resume_required:true}; повторный confirm → {ok:false, message:'План уже применён'};
+  ошибка записи → rollback, план 'ошибка записи'; после записи отдельное соединение и
+  verify_results), reject_plan(plan_id, db_path=None) («План отклонён. Календарь не изменён.»),
+  resume_after_stale(run_id, llm=None, db_path=None) (сообщение модели «Данные изменились после
+  подготовки плана: сформируй обновлённый план заново.» и продолжение того же run).
+- app/scheduler.py — create_schedule(run_at) (валидация 'YYYY-MM-DDTHH:MM', UNIQUE → «Дубль не
+  создан: задание на это время уже есть»), tick(now_iso=None, db_path=None, llm=None) (атомарный
+  UPDATE ... WHERE id=? AND status='pending', run kind='schedule' с prompt SCHEDULE_PROMPT_TEXT,
+  статус done при 'ожидает подтверждения'/'завершён', error иначе; ActiveRunError → error
+  «Пропущен: уже идёт запуск №N»), run_forever(stop_event, db_path=None, poll=1.0, llm_factory=None).
+- tests/fake_llm.py — FakeLLM(сценарий): отдаёт заранее заданные ответы (tool_calls/контент) по
+  очереди и считает вызовы; без сети.
+- tests/test_llm.py (разбор ответа и ошибки на подменённом transport/мок-клиенте, без сети —
+  если сложно, проверять категории через подмену urlopen), tests/test_agent.py,
+  tests/test_apply.py, tests/test_scheduler.py — unittest, БД только ':memory:' или tests/tmp/.
+
+Критерий приёмки (числа из §9.2 брифа, этап 2):
+1. Команда: $env:PYTHONPATH='.'; $env:PLANNER_SKIP_DOTENV='1';
+   .venv\Scripts\python.exe -m unittest discover -s tests -v → зелёный; всего тестов ≥ 55
+   (этап 1 = 29 + новые), сеть не вызывается.
+2. test_agent (fake_llm): сценарий 1 — submit_plan принят, run 'ожидает подтверждения', 1 план
+   в plans; submit_plan с ошибкой → модель получает {"ok": false, "errors": [...]} и на следующем
+   шаге исправляет план; report_no_changes на seed с пустыми placements → rejected; после
+   подтверждения плана report_no_changes принят → run 'завершён', outcome = message; лимит
+   model_calls_limit=2 → 'остановлен по лимиту', progress_json содержит «сделано» и «осталось»;
+   continue_run продолжает и НЕ применяет план сам; ask_user + answer_question продолжает run;
+   исключение инструмента/модели → run 'ошибка'; занятый активный запуск → ActiveRunError.
+3. test_apply: confirm пишет placements (4 строки) и applied_ops (4), verify_results.ok=1,
+   events равны снимку, tasks не изменены; повторный confirm → ok=false, placements = 4,
+   applied_ops = 4; reject → placements пусты, план 'отклонён'; устаревший снимок (добавили
+   задачу после submit_plan) → план 'устарел' и resume_required=true; сбой внутри apply_ops
+   (monkeypatch) → rollback, placements пусты; verify_after_write ловит подменённое значение;
+   sandbox_preview не портит основную БД.
+4. test_scheduler: tick запускает задание в срок и не раньше времени; повторный tick не создаёт
+   второй run; дубль run_at → ok=false; ActiveRunError → schedule 'error' с текстом «Пропущен»;
+   после 'завершён'/'ожидает подтверждения' schedule = 'done'; статусы сохраняются после
+   повторного connect на том же файле.
+5. Тексты в app/tools.py совпадают с §3.4/§3.5 брифа символ в символ (сверить программно в тесте:
+   PROMPT_TEXT == блоку из брифа, SYSTEM_PROMPT == блоку §3.5, PROMPT_EXAMPLES[0]['text'] ==
+   PROMPT_TEXT, PROMPT_EXAMPLES[1]['text'] == SCHEDULE_PROMPT_TEXT).
+
+Границы: не делать этап 3 (server.py, web/, README, живой прогон), не менять seed, бриф,
+AGENTS.md, .env, .gitignore; не выполнять git-команды; не печатать значения .env; не добавлять
+pip-пакеты; tempfile.TemporaryDirectory не использовать.
+
+В конце: файл docs/отчёт-этап-2.md (UTF-8): что сделано, список файлов, полный вывод тестов
+(число тестов, OK), что осталось непонятным. В чат — короткий отчёт по тому же плану.
