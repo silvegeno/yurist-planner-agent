@@ -232,7 +232,7 @@ CREATE TABLE verify_results (
 `OPENROUTER_MODEL=deepseek/deepseek-v4.1-flash-1214`, ключ из `.env`; `app/config.py` читает
 `.env` простым парсером (`KEY=VALUE`, `#`, не перетирать окружение), `PLANNER_SKIP_DOTENV=1`
 отключает чтение в тестах; `app/llm.py` — класс `LLMClient.chat(messages, tools)`,
-`urllib.request`, `timeout=60`, `max_tokens=1200`, `temperature=0.2`, до 2 повторов на
+`urllib.request`, `timeout=60`, `max_tokens=4000` (reasoning-модель deepseek тратит токены на размышления: при 1200 в сценарии 4 ответ приходил пустым), `temperature=0.2`, до 2 повторов на
 сеть/таймаут/5xx, 4xx без повтора, `LLMError` с категориями; `check_model()` — короткий запрос
 с тестовым инструментом, успех = модель вызвала инструмент; вызывается при старте сервера и
 по кнопке «Проверить модель»; при неудаче запуск не начинается («Модель недоступна: …»).

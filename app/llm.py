@@ -12,7 +12,7 @@ class LLMError(Exception):
 
 class LLMClient:
     def chat(self, messages, tools):
-        body = {'model': config.OPENROUTER_MODEL, 'messages': messages, 'max_tokens': 1200, 'temperature': 0.2}
+        body = {'model': config.OPENROUTER_MODEL, 'messages': messages, 'max_tokens': 4000, 'temperature': 0.2}
         if tools:
             body.update(tools=tools, tool_choice='auto')
         req = request.Request(config.OPENROUTER_BASE_URL.rstrip('/') + '/chat/completions', data=json.dumps(body).encode(), headers={'Authorization': 'Bearer ' + config.OPENROUTER_API_KEY, 'Content-Type': 'application/json'})

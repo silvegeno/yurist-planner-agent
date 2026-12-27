@@ -70,7 +70,7 @@ def process_run(run_id, llm=None, db_path=None):
             log(conn, run_id, 'model', 'chat', None, message, duration_ms=round(elapsed*1000))
             save(conn, run_id, messages, budget)
             if not calls:
-                raise ValueError('модель завершила ответ без плана: ' + str(message.get('content') or ''))
+                raise ValueError('модель завершила ответ без плана: ' + str(message.get('content') or 'пустой ответ (возможно, кончился лимит токенов ответа)'))
             for index, call in enumerate(calls):
                 if budget['tool_calls'] >= budget['tool_limit'] or budget['tokens'] >= budget['token_limit'] or budget['active_seconds'] >= budget['time_limit']:
                     for pending in calls[index:]:
