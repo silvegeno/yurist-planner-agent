@@ -1,0 +1,61 @@
+ЗАДАНИЕ (этап 1, выполнить сейчас): реализовать данные, правила планирования и гарды проекта
+«Планировщик дня» (ДЗ PRO 12) и доказать их тестами, а не пересказом.
+
+Вход (читать, не менять): AGENTS.md, docs/бриф-ДЗ-PRO-12.md — разделы 2, 4, 3.3, 9.2, 10, 11, 13.
+Делай ТОЛЬКО этап 1. Сеть не вызывать, LLM не подключать, UI и сервер не писать.
+
+Создать файлы:
+- data/seed.json — plan_date "2027-01-18", timezone, workday, 3 события и 4 задачи строго по §2
+  брифа (ключи и значения дословно).
+- app/__init__.py
+- app/config.py — чтение .env из корня проекта (KEY=VALUE, комментарии #, не перетирать
+  уже заданные переменные окружения), PLANNER_SKIP_DOTENV=1 отключает чтение, значения по
+  умолчанию из §3.1/§7 брифа, PORT=8004, DB_PATH=data/planner.sqlite.
+- app/db.py — connect(path) (создание схемы и заливка seed при пустой БД), create_schema(conn),
+  reset_dataset(conn) (чистит events, tasks, placements, settings и все таблицы harness,
+  заливает seed, ставит model_calls_limit='10'), seed/workday чтение из seed.json,
+  snapshot_state(conn) по §2 (детерминированный порядок), add_task(conn, title, duration_min,
+  priority, due_time, plan_date) с проверками §2 (возвращает task_id или ошибку ValueError),
+  snapshot_placements(conn).
+- app/rules.py — parse_hm, fmt_hm, free_intervals(events, day_start, day_end),
+  validate_slots(placements, snapshot) -> list[str] (формат, существование задачи, длина ==
+  duration_min, в пределах 09:00–18:00, конец <= due_time, без пересечений с событиями и между
+  собой, без дублей task_id), find_feasible_plan(snapshot) -> dict[int, tuple[str, str]] | None
+  (перебор с возвратом; шаг 5 минут; на seed и на seed + «Срочный расчёт» 60 мин до 13:00
+  план обязан существовать; на seed + «Срочный расчёт» + «Правки заказчика» 60 мин до 18:00 —
+  None), diff_plan(placements, snapshot_placements) -> {"kept": [...], "moved": [...],
+  "new": [...]} (moved и new — списки dict с task_id и временем; для moved — old_start/old_end).
+- app/guard.py — validate_plan(payload, snapshot) -> list[str] и validate_apply(plan_row,
+  snapshot, current) -> list[str] строго по §4.2 и §3.3 брифа. Проверки: структура и лишние
+  ключи, покрытие задач placements ∪ unplaced == все задачи, reason непустой у каждой записи,
+  интервалы (длина, срок, окно, пересечения с событиями и между задачами), unplaced при
+  выполнимом плане запрещён (find_feasible_plan). Ошибки — понятные русские строки.
+  validate_apply: статус «ожидает подтверждения», sandbox_ok=1, current == snapshot,
+  повторный validate_plan.
+- tests/test_db.py, tests/test_rules.py, tests/test_guard.py — unittest, без сети, без
+  внешних пакетов; БД только ':memory:' или файл в tests/tmp/ (создавать самим).
+
+Критерий приёмки (числа из §10 брифа, этап 1):
+1. Команда: $env:PYTHONPATH='.'; $env:PLANNER_SKIP_DOTENV='1';
+   .venv\Scripts\python.exe -m unittest discover -s tests -v → зелёный, тестов не меньше 20.
+2. test_rules: free_intervals на seed = 3 окна (09:00–10:00, 11:00–13:00, 15:00–18:00;
+   60/120/180 минут); validate_slots принимает план find_feasible_plan(snapshot) на seed;
+   в этом плане задача 1 («Подготовить отчёт») стоит не раньше 11:00 и кончается не позже
+   13:00; сумма длительностей 300 минут; с двумя доп. задачами find_feasible_plan = None.
+3. test_guard: валидный план принят; отклонены не меньше 10 кейсов: пересечение с событием,
+   пересечение двух задач, неверная длительность (не равна duration_min), конец позже срока,
+   интервал вне рабочих часов (до 09:00 или после 18:00), неизвестная task_id, дубль task_id,
+   пропущенная задача (нет в placements и unplaced), unplaced при выполнимом плане, пустая
+   причина, лишний ключ (например date), пустой summary.
+4. test_db: seed = 3 события и 4 задачи; reset_dataset возвращает seed и чистит harness;
+   add_task создаёт задачу с валидными полями и отклоняет: пустое название, duration_min=0,
+   приоритет вне списка, due_time='19:00' и '9:00'; snapshot_state детерминирован; повторный
+   reset даёт то же самое.
+5. База data/planner.sqlite создаётся при первом запуске и в git не попадает (.gitignore уже есть).
+
+Границы: не делать этапы 2–3, не менять .env, .gitignore, AGENTS.md, бриф, seed после
+создания; не выполнять git-команды; не печатать значения .env; не добавлять pip-пакеты;
+tempfile.TemporaryDirectory не использовать (в песочнице Windows падает).
+
+В конце: файл docs/отчёт-этап-1.md (UTF-8): что сделано, список файлов, полный вывод тестов
+(число тестов, OK), что осталось непонятным. В чат — короткий отчёт по тому же плану.
