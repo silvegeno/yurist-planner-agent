@@ -1,0 +1,111 @@
+ЗАДАНИЕ (этап 3, выполнить сейчас): сделать HTTP-сервер, веб-интерфейс, тесты API и README для
+проекта «Планировщик дня» (ДЗ PRO 12). Настоящую модель НЕ вызывать, сеть НЕ трогать (живой
+прогон и скриншоты сделает владелец/ассистент). Работать по docs/бриф-ДЗ-PRO-12.md: разделы 1,
+3.2, 3.6, 4, 5, 6, 7, 8, 9.2, 10 (этап 3), 11, 13.
+
+Вход (читать, не менять): AGENTS.md, docs/бриф-ДЗ-PRO-12.md, готовые app/*.py, tests/*.
+Готовый код этапов 1–2 не ломать; если нужно расширить (например, вернуть diff плана) —
+добавлять, не менять существующее поведение и тесты.
+
+Новое:
+- server.py — ThreadingHTTPServer на 127.0.0.1, порт из config.PORT (8004).
+  create_server(port=None, db_path=None, llm_factory=None) -> (server, thread) для тестов
+  (llm_factory — функция без аргументов, объект с .chat; по умолчанию LLMClient()).
+  CLI: `python server.py` поднимает сервер, печатает адрес, Ctrl+C останавливает.
+  При старте: db.connect() (создаст схему и seed), поток планировщика (scheduler.run_forever,
+  stop_event, poll 1.0), поток проверки модели (llm.check_model → кэш model_check).
+  Статика: GET / → web/index.html, GET /app.js, GET /style.css (UTF-8, корректный Content-Type).
+  JSON API (все ответы JSON; ошибки {"ok": false, "message": "..."} с кодом 4xx/5xx):
+  - GET  /api/state — для страницы: model_check; plan_date; timezone; workday;
+         tasks (id,title,duration_min,priority,due_time,placed{start_time,end_time}|null);
+         events (id,title,start_time,end_time,fixed);
+         placements (task_id,title,start_time,end_time);
+         limit (settings); prompt_example (PROMPT_TEXT); prompt_examples (3 шт.);
+         run (последний: id,kind,status,prompt,error,outcome,progress,budget);
+         plan (последний для этого run: id,version,status,payload,sandbox_report,decided_at;
+           для STATUS 'ожидает подтверждения'/'применён' добавить diff по rules.diff_plan
+           относительно уже сохранённых placements: kept, moved, new; unplaced из payload);
+         question (открытый: id,text,options); verify (последний verify_results для плана:
+           ok, report);
+         schedule (все задания: id,run_at,status,run_id,статус связанного run,error);
+         journal (строки последнего run: seq,ts,kind,name,args,result,ok,duration_ms;
+           result укорачивать до 600 знаков);
+         limits (TOOL_CALL_LIMIT, TOKEN_LIMIT, TIME_LIMIT_SEC).
+  - GET  /api/journal?run_id=N — полный журнал без укорачивания.
+  - POST /api/run {"prompt"} — пустой prompt → 400; если model_check пуст или не ok —
+         check_model синхронно, при отказе 503 {"ok": false, "message": "Модель недоступна: "
+         + detail}; под общим lock agent.create_run; ActiveRunError → 409 {"ok": false,
+         "message": "...", "active_run": {"id","status"}}; иначе поток
+         agent.process_run(run_id, llm_factory()) и {"ok": true, "run_id": N}.
+  - POST /api/plan/{id}/confirm {"version": N} — apply.confirm_plan; если resume_required —
+         в фоновом потоке apply.resume_after_stale(run_id, llm_factory()); ответ confirm как есть.
+  - POST /api/plan/{id}/reject — apply.reject_plan.
+  - POST /api/run/{id}/answer {"question_id": N, "answer": "..."} — в фоновом потоке
+         agent.answer_question; недопустимый ответ → 400.
+  - POST /api/run/{id}/continue — в фоновом потоке agent.continue_run; не тот статус → 409.
+  - POST /api/tasks {"title","duration_min","priority","due_time"} → вызов db.add_task
+         (plan_date из seed); успех 201 {"ok": true, "task_id": N}; ValueError → 400 с текстом;
+         неактивный запуск не требуется (задача добавляется и при ожидающем плане — тогда
+         план устареет при confirm).
+  - POST /api/reset — db.reset_dataset; если есть активный run → 409 «Идёт запуск №N:
+         дождитесь решения»; ответ {"ok": true, "message": "Исходные данные восстановлены"}.
+  - POST /api/limits {"limit": N} — целое 1..50 → UPDATE settings model_calls_limit; иначе 400;
+         ответ {"ok": true, "limit": N}.
+  - POST /api/schedule {"run_at": "YYYY-MM-DDTHH:MM"} — scheduler.create_schedule.
+  - POST /api/check_model — llm.check_model синхронно, обновить кэш, вернуть результат.
+- web/index.html, web/app.js, web/style.css — один экран по §1 брифа (светлая тема, шрифт ≥16px,
+  без CDN/внешних шрифтов). Блоки: шапка с датой/поясом/рабочим окном; «Задачи» (таблица
+  Задача | Длительность | Приоритет | Завершить до | В плане; форма «Добавить задачу»:
+  название, минуты, приоритет, «Завершить до», кнопка; кнопка «Вернуть исходные данные»);
+  «Календарь на 18.01.2027» (события с пометкой «событие, фиксированное» и размещённые задачи,
+  строки «09:00–10:00 — …»); «Поручение» (textarea, select из prompt_examples, кнопка
+  «Подставить пример поручения», «Отправить поручение», поле лимита и «Сохранить лимит»);
+  «Статус запуска» (бейдж, №, вид, бюджет, прогресс/ошибка); «План» (summary; группы
+  «Сохраняют время», «Переносятся» с «было → предлагается» и причиной, «Новые»
+  «не запланирована → время», «Не удалось разместить» с причиной; «Замечания» списком;
+  «Проверено на копии данных: ок»; кнопки «Подтвердить»/«Отклонить» активны только при
+  статусе «ожидает подтверждения» и sandbox_ok; после применения таблица «Проверка записи»:
+  Задача | Было | Ожидалось | Факт | Статус и строка «События не изменены»); «Вопрос агента»
+  (radio + «Ответить»); кнопка «Продолжить с сохранённой точки» после статуса
+  «остановлен по лимиту»; «Расписание» (пояснение по §1, datetime-local, «Назначить запуск»,
+  сообщения, список заданий с русскими статусами и временем ДД.ММ.ГГГГ ЧЧ:ММ); «Журнал запуска»
+  (таблица № | время | вид | название | аргументы | результат, длинное в <details>).
+  Опрос GET /api/state раз в 1.5 с. Заголовок вкладки «Планировщик дня».
+- tests/test_api.py — API на create_server(port=0, db_path=<временный файл>, llm_factory=<fake>):
+  GET / 200 и в HTML есть «Задачи», «Календарь», «Поручение», «Расписание»; /api/state содержит
+  prompt_examples (3), prompt_example == PROMPT_TEXT, plan_date == '2027-01-18', workday,
+  timezone, 4 задачи, 3 события; POST /api/tasks добавляет задачу и отклоняет пустое название
+  и due_time='19:00'; POST /api/limits; POST /api/schedule и дубль; POST /api/reset;
+  POST /api/run с пустым prompt → 400; POST /api/run с fake_llm (FakeLLM отвечает tool_calls
+  submit_plan с валидным планом) → в /api/state появляется run и план, статус «ожидает
+  подтверждения», diff содержит new/kept; confirm → план «применён», placements 4, verify ok;
+  reject → placements пусты; повторный run при активном → 409; занятый запуск при schedule →
+  задание error (проверять через scheduler.tick или run).
+- README.md — русский: что это, скриншот-описание интерфейса, запуск (`start.cmd` или
+  `.venv\Scripts\python.exe server.py` → http://127.0.0.1:8004), настройка OpenRouter в .env
+  (OPENROUTER_BASE_URL, OPENROUTER_MODEL, OPENROUTER_API_KEY; прокси HTTPS_PROXY если нужен),
+  как устроен агент (цикл, инструменты, гард, песочница, подтверждение, проверка после записи),
+  данные и учебный день, лимиты, расписание, как проверять (start.cmd / check.cmd),
+  ограничения (локальный запуск, фиксированные события, Google Календарь не подключён),
+  структура проекта, UTF-8.
+- docs/живой-прогон.md НЕ создавать (это делает ассистент).
+
+Критерий приёмки:
+1. $env:PYTHONPATH='.'; $env:PLANNER_SKIP_DOTENV='1';
+   .venv\Scripts\python.exe -m unittest discover -s tests -v → зелёный, тестов ≥ 80, сеть не
+   вызывается.
+2. Сервер поднимается командой `.venv\Scripts\python.exe server.py`, GET / отдаёт 200 и
+   страницу; при остановке поток планировщика завершается.
+3. В app/, tests/, web/, README.md нет битой кириллицы: файлы писать ТОЛЬКО инструментом
+   записи (не через PowerShell/строки консоли), в конце проверить скриптом: в app/ tests/ web/
+   README.md нет подряд идущих «???» и файлы UTF-8 без BOM.
+4. demo: с fake_llm в тестах проходят все §9.2 API-пункты (run → план → confirm → verify,
+   reject, задание, дубль, лимиты, задачи, reset).
+
+Границы: не вызывать настоящую модель и не ходить в сеть; не менять seed, бриф, AGENTS.md,
+.env, .gitignore; не выполнять git-команды; не печатать значения .env; не добавлять pip-пакеты
+и CDN; tempfile.TemporaryDirectory не использовать (для тестов — файл в tests/tmp/, каталог
+создать, если нет; после теста удалить).
+
+В конце: файл docs/отчёт-этап-3.md (UTF-8): что сделано, файлы, полный вывод тестов (число
+тестов, OK), проверка кодировки, что осталось непонятным. В чат — короткий отчёт.
