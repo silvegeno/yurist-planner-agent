@@ -1,0 +1,56 @@
+ЗАДАНИЕ (этап 2, доработка после приёмки — выполнить сейчас): исправить снятие с расписания
+задач, попавших в unplaced, и добавить русские описания инструментов. Работать по
+docs/бриф-ДЗ-PRO-12.md (изменения внесены: §2 applied_ops, §6, §9.1 сценарий 4, §9.2).
+Сеть не вызывать, LLM не подключать, UI и сервер не писать.
+
+Что сделать:
+1. app/db.py — в схеме applied_ops сделать new_start и new_end nullable (TEXT, без NOT NULL).
+2. app/apply.py:
+   - apply_ops: после обработки placements пройти unplaced: если для task_id есть строка
+     placements — DELETE FROM placements WHERE task_id=? и INSERT INTO applied_ops
+     (plan_id, task_id, old_start, old_end, new_start, new_end, applied_at) со значениями
+     NULL, NULL в new_start/new_end (old_start/old_end — снятое время). Если строки не было —
+     ничего не писать.
+   - verify_after_write: для задач из unplaced ожидать отсутствие строки в placements
+     (expected=None, ok = actual is None), включать их в rows как {task_id, title, was,
+     expected: None, actual: None, ok}; changed_other считать по объединению actual и
+     expected-множества (placements плана, для unplaced — None).
+   - confirm_plan: итог «Применено операций: N из N; события не изменены», где
+     N = len(placements) + число снятых (unplaced, у которых была строка placements).
+   - sandbox_preview работает через тот же apply_ops/verify_after_write — проверить тестом.
+3. app/tools.py — TOOL_SCHEMAS: вместо description=name дать русские описания:
+   list_tasks «Получить все задачи учебного дня с отметкой, куда уже поставлены»;
+   get_calendar «Прочитать события календаря, рабочее окно и размещения задач»;
+   check_intervals «Проверить предложенные интервалы задач без записи»;
+   submit_plan «Передать полный план: placements, unplaced, summary, remarks»;
+   report_no_changes «Сообщить при проверке по расписанию, что план актуален»;
+   ask_user «Задать вопрос пользователю с вариантами ответа». Остальные тексты
+   (SYSTEM_PROMPT, PROMPT_TEXT, SCHEDULE_PROMPT_TEXT, PROMPT_EXAMPLES) НЕ менять.
+4. tests/test_apply.py (или новый tests/test_unplaced.py) — тесты:
+   - подтверждён план на seed (4 placements); затем (после добавления задач) план с 1 задачей
+     в unplaced и 5 placements — sandbox_preview ok; confirm: строка placements снятой задачи
+     удалена, у неё applied_ops с new_start IS NULL и new_end IS NULL, verify_results.ok=1,
+     пересечений нет, events не изменены; повторный confirm → ok=false и без дублей;
+   - unplaced для задачи, которая и не была размещена, — applied_ops по ней не добавляется;
+   - сбой apply_ops при снятии (monkeypatch) → rollback: placements и applied_ops как до.
+5. Проверить, что все файлы в UTF-8 и текст не потерял кириллицу: файлы писать инструментом
+   записи (не через PowerShell here-string/строку консоли — в прошлый проход так испортился
+   app/tools.py, владелец его уже поправил); в конце прогнать проверку — в app/ и tests/ нет
+   подряд идущих «???» (run → 0).
+
+Критерий приёмки:
+1. $env:PYTHONPATH='.'; $env:PLANNER_SKIP_DOTENV='1';
+   .venv\Scripts\python.exe -m unittest discover -s tests -v → зелёный, тестов ≥ 68,
+   сеть не вызывается.
+2. Новые тесты из п.4 проходят; старые не ослаблять (менять только если они проверяли
+   прежнее NOT NULL в applied_ops).
+3. В app/ и tests/ нет строк с «???» (проверка скриптом в конце), все файлы UTF-8 без BOM.
+4. Тексты инструментов: TOOL_SCHEMAS — у всех шести tools непустое русское description.
+
+Границы: не делать этап 3 (server.py, web/, README, живой прогон), не менять seed, бриф,
+AGENTS.md, .env, .gitignore; не выполнять git-команды; не печатать значения .env; не
+добавлять pip-пакеты; tempfile.TemporaryDirectory не использовать.
+
+В конце: файл docs/отчёт-этап-2-fix.md (UTF-8): что сделано, список файлов, полный вывод
+тестов (число тестов, OK), результат проверки на испорченную кириллицу, что осталось
+непонятным. В чат — короткий отчёт.

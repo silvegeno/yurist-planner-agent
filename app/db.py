@@ -24,7 +24,7 @@ def create_schema(conn):
     CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES runs(id), version INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, payload_json TEXT NOT NULL, snapshot_json TEXT NOT NULL, sandbox_ok INTEGER NOT NULL DEFAULT 0, sandbox_report_json TEXT, created_at TEXT NOT NULL, decided_at TEXT);
     CREATE TABLE IF NOT EXISTS questions (id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES runs(id), text TEXT NOT NULL, options_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', answer TEXT, created_at TEXT NOT NULL, answered_at TEXT);
     CREATE TABLE IF NOT EXISTS schedule (id INTEGER PRIMARY KEY, run_at TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'pending', run_id INTEGER, created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, error TEXT);
-    CREATE TABLE IF NOT EXISTS applied_ops (plan_id INTEGER NOT NULL, task_id INTEGER NOT NULL, old_start TEXT, old_end TEXT, new_start TEXT NOT NULL, new_end TEXT NOT NULL, applied_at TEXT NOT NULL, PRIMARY KEY(plan_id, task_id));
+    CREATE TABLE IF NOT EXISTS applied_ops (plan_id INTEGER NOT NULL, task_id INTEGER NOT NULL, old_start TEXT, old_end TEXT, new_start TEXT, new_end TEXT, applied_at TEXT NOT NULL, PRIMARY KEY(plan_id, task_id));
     CREATE TABLE IF NOT EXISTS verify_results (id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES plans(id), run_id INTEGER NOT NULL, ok INTEGER NOT NULL, report_json TEXT NOT NULL, created_at TEXT NOT NULL);
     ''')
 
